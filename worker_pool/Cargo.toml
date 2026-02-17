@@ -1,0 +1,9 @@
+[package]
+name = "worker_pool"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+async-trait = "0.1.89"
+rand = "0.10.0"
+tokio = { version = "1.49.0", features = ["macros", "rt", "rt-multi-thread", "signal", "sync", "time"] }
