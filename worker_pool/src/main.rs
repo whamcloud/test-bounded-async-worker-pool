@@ -12,21 +12,25 @@ struct MyJob {
 impl Job for MyJob {
     async fn run(&self) {
         println!("Running job {}", self.id);
-        println!("Sleeping for {}", self.duration);
+        println!("Sleeping for {} seconds", self.duration);
         sleep(Duration::from_secs(self.duration)).await;
         println!("Finished job {}", self.id);
+    }
+
+    fn id(&self) -> i64 {
+        self.id
     }
 }
 
 #[tokio::main]
 async fn main() {
-    let mut pool = Pool::new();
+    let mut pool = Pool::default();
     let mut rng = rand::rng();
 
     for id in 1..=15 {
         let duration = rng.random_range(1..=5);
         let j = MyJob { id, duration };
-        pool.submit(Box::new(j)).await;
+        let _ = pool.submit(Box::new(j)).await;
     }
 
     tokio::select! {
