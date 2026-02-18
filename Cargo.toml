@@ -1,0 +1,26 @@
+[package]
+name = "test-bounded-async-worker-pool"
+version = "1.0.0"
+edition = "2024"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+
+[dependencies]
+tokio = { version = "1.42", features = ["full"] }
+
+[lib]
+name = "bounded_worker_pool"
+path = "src/lib.rs"
+
+[[example]]
+name = "basic_usage"
+path = "examples/basic_usage.rs"
+
+[[example]]
+name = "with_metrics"
+path = "examples/with_metrics.rs"
