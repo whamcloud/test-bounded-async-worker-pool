@@ -133,7 +133,7 @@ mod tests {
 
         // Submit jobs
         for _ in 0..3 {
-            pool.submit(Box::new(TestJobWithDelay)).await;
+            let _ = pool.submit(Box::new(TestJobWithDelay)).await;
         }
 
         // Wait for jobs to start and acquire permits
@@ -143,7 +143,7 @@ mod tests {
         assert_eq!(pool.sem.available_permits(), 0);
 
         // Submit one more job (should be queued, not running)
-        pool.submit(Box::new(TestJobWithDelay)).await;
+        let _ = pool.submit(Box::new(TestJobWithDelay)).await;
 
         // Still no permits available
         assert_eq!(pool.sem.available_permits(), 0);
@@ -161,7 +161,7 @@ mod tests {
 
         // Fill the queue
         for _ in 0..3 {
-            pool.submit(Box::new(TestJobWithDelay)).await;
+            let _ = pool.submit(Box::new(TestJobWithDelay)).await;
         }
 
         // Try to submit one more job (should block if channel is full)
@@ -194,7 +194,7 @@ mod tests {
         let job = Box::new(CountedJob { counter: counter.clone() });
         let mut pool = Pool::new(1, 10);
         pool.serve().await;
-        pool.submit(job).await;
+        let _ = pool.submit(job).await;
         pool.shutdown().await;
         assert_eq!(counter.load(Ordering::SeqCst), 1);
     }
@@ -244,7 +244,7 @@ mod tests {
 
         let mut pool = Pool::new(1, 10);
         pool.serve().await;
-        pool.submit(Box::new(PanicJob)).await;
+        let _ = pool.submit(Box::new(PanicJob)).await;
         pool.shutdown().await; // Should not panic
     }
 }
