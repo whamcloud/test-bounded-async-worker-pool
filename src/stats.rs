@@ -11,6 +11,8 @@ use std::sync::{
 /// instantly and should be considered perfectly acceptable for async telemetry workloads.
 #[derive(Debug)]
 pub struct WorkerPoolStats {
+    /// Jobs received by the pool.
+    pub received_jobs: usize,
     /// Jobs natively executing right now.
     pub active_jobs: usize,
     /// Jobs submitted but still waiting for an open permit to start.
@@ -19,42 +21,52 @@ pub struct WorkerPoolStats {
     pub completed_jobs: usize,
     /// Jobs that were blocked and rejected (usually due to pool shutdown).
     pub rejected_jobs: usize,
+    /// Jobs that panicked/exited abnormally while executing.
+    pub failed_jobs: usize,
 }
 
 /// Internal thread-safe counters used to track ongoing stats.
 #[derive(Default)]
 pub(crate) struct Stats {
+    received_job: AtomicUsize,
     active_jobs: AtomicUsize,
     queued_jobs: AtomicUsize,
     completed_jobs: AtomicUsize,
     rejected_jobs: AtomicUsize,
+    failed_jobs: AtomicUsize,
 }
 
 impl From<Arc<Stats>> for WorkerPoolStats {
     fn from(stat: Arc<Stats>) -> Self {
         Self {
+            received_jobs: stat.received_job.load(Ordering::Relaxed),
             active_jobs: stat.active_jobs.load(Ordering::Relaxed),
             queued_jobs: stat.queued_jobs.load(Ordering::Relaxed),
             completed_jobs: stat.completed_jobs.load(Ordering::Relaxed),
             rejected_jobs: stat.rejected_jobs.load(Ordering::Relaxed),
+            failed_jobs: stat.failed_jobs.load(Ordering::Relaxed),
         }
     }
 }
 
 pub(crate) enum StatType {
+    Received,
     Active,
     Queued,
     Completed,
     Rejected,
+    Failed,
 }
 
 impl Stats {
     pub(crate) fn add(&self, count: usize, stat_type: StatType) {
         match stat_type {
-            StatType::Active => self.active_jobs.fetch_add(count, Ordering::Relaxed),
+            StatType::Received => self.received_job.fetch_add(count, Ordering::Relaxed),
             StatType::Queued => self.queued_jobs.fetch_add(count, Ordering::Relaxed),
+            StatType::Active => self.active_jobs.fetch_add(count, Ordering::Relaxed),
             StatType::Completed => self.completed_jobs.fetch_add(count, Ordering::Relaxed),
             StatType::Rejected => self.rejected_jobs.fetch_add(count, Ordering::Relaxed),
+            StatType::Failed => self.failed_jobs.fetch_add(count, Ordering::Relaxed),
         };
     }
 
@@ -62,7 +74,6 @@ impl Stats {
         match stat_type {
             StatType::Active => self.active_jobs.fetch_sub(count, Ordering::Relaxed),
             StatType::Queued => self.queued_jobs.fetch_sub(count, Ordering::Relaxed),
-            StatType::Completed => self.completed_jobs.fetch_sub(count, Ordering::Relaxed),
             _ => return,
         };
     }
@@ -98,7 +109,7 @@ mod test {
         let s2: WorkerPoolStats = stats.into();
         assert_eq!(s2.active_jobs, 7);
         assert_eq!(s2.queued_jobs, 1);
-        assert_eq!(s2.completed_jobs, 15);
+        assert_eq!(s2.completed_jobs, 20);
         assert_eq!(s2.rejected_jobs, 2); // Remains 2
     }
 

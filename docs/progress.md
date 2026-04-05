@@ -90,5 +90,11 @@ Dynamic capacity alteration is natively straightforward via adding semaphore per
 *   **Upsizing:** Directly invoking `add_permits(X)` natively introduces more concurrency bandwidth instantly without tearing down structures. 
 *   **Downsizing:** Handled by forcibly "stealing/shrinking" future permits manually out of the total allowance bounds once old tasks drop them, ensuring running workloads are preserved untouched but lowering the aggregate backpressure ceiling on future spawns.
 
+## Phase 5: Add E2Es [Done]
 
 
+# Assumptions:
+
+* **Runtime** This pool will be used inside an existing tokio runtime (otherwise we can expose an API to accept runtime or create one)
+
+* **Panic Handler** Consumer will have proper panic handler in place

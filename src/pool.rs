@@ -138,11 +138,11 @@ impl WorkerPool {
     where
         F: Future<Output = ()> + Send + 'static,
     {
-        let job_guard = self.inner.acquire_job_slot().await?;
+        let mut job_guard = self.inner.acquire_job_slot().await?;
 
         tokio::spawn(async move {
             job.await;
-            drop(job_guard);
+            job_guard.set_job_complete();
         });
         Ok(())
     }
@@ -226,10 +226,12 @@ mod test {
         assert_eq!(err, Error::PoolAlreadyShutdown);
 
         let stats = pool.get_stats();
+        assert_eq!(stats.received_jobs, 3); // 2 completed + 1 rejected
         assert_eq!(stats.completed_jobs, 2);
         assert_eq!(stats.rejected_jobs, 1);
         assert_eq!(stats.active_jobs, 0);
         assert_eq!(stats.queued_jobs, 0);
+        assert_eq!(stats.failed_jobs, 0);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -251,10 +253,12 @@ mod test {
         assert_eq!(counter.load(std::sync::atomic::Ordering::SeqCst), 10_000);
 
         let stats = pool.get_stats();
+        assert_eq!(stats.received_jobs, 10_000);
         assert_eq!(stats.completed_jobs, 10_000);
         assert_eq!(stats.active_jobs, 0);
         assert_eq!(stats.queued_jobs, 0);
         assert_eq!(stats.rejected_jobs, 0);
+        assert_eq!(stats.failed_jobs, 0);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -297,10 +301,12 @@ mod test {
         assert_eq!(10_000, executed);
 
         let stats = pool.get_stats();
+        assert_eq!(stats.received_jobs, 10_000);
         assert_eq!(stats.completed_jobs, 10_000);
         assert_eq!(stats.active_jobs, 0);
         assert_eq!(stats.queued_jobs, 0);
         assert_eq!(stats.rejected_jobs, 0);
+        assert_eq!(stats.failed_jobs, 0);
     }
 
     #[tokio::test]
@@ -361,10 +367,32 @@ mod test {
 
         // Everything safely completed and tracked
         let stats = pool.get_stats();
+        assert_eq!(stats.received_jobs, 3); // job1 + job2 + job3(rejected)
         assert_eq!(stats.active_jobs, 0);
         assert_eq!(stats.queued_jobs, 0);
         assert_eq!(stats.completed_jobs, 2);
         assert_eq!(stats.rejected_jobs, 1);
+        assert_eq!(stats.failed_jobs, 0);
+    }
+
+    #[tokio::test]
+    async fn test_failed_job_stats() {
+        let pool = WorkerPool::new(2);
+
+        pool.submit(async move {
+            panic!("intentional test panic");
+        })
+        .await
+        .unwrap();
+
+        pool.shutdown().await;
+
+        let stats = pool.get_stats();
+        assert_eq!(stats.received_jobs, 1);
+        assert_eq!(stats.failed_jobs, 1);
+        assert_eq!(stats.completed_jobs, 0);
+        assert_eq!(stats.active_jobs, 0);
+        assert_eq!(stats.queued_jobs, 0);
     }
 
     #[tokio::test]
