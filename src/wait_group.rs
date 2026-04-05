@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::Notify;
 
-/// Shared state tracking the active worker count. 
+/// Shared state tracking the active worker count.
 /// Notifies waiters when the count hits zero.
 struct WaitGroupInner {
     count: AtomicUsize,
@@ -17,19 +17,25 @@ impl WaitGroupInner {
     fn release(&self) {
         let prev_count = self.count.fetch_sub(1, Ordering::SeqCst);
         if prev_count == 1 {
+            // Wake all registered waiters simultaneously.
             self.notify.notify_waiters();
         }
     }
 
     /// Suspends execution until the active worker count drops entirely to 0.
     async fn wait(&self) {
-        let notification = self.notify.notified();
+        let notified = self.notify.notified();
+        tokio::pin!(notified);
+
+        // Register as a waiter before reading the count to avoid a race,
+        // where the last task drops between creating the future and awaiting it.
+        notified.as_mut().enable();
 
         if self.count.load(Ordering::SeqCst) == 0 {
             return;
         }
 
-        notification.await;
+        notified.await;
     }
 }
 
@@ -41,7 +47,7 @@ pub(crate) struct WaitGroup {
 
 /// RAII guard representing an active task.
 /// The task is considered complete when this guard is dropped.
-pub struct WaitGuard {
+pub(crate) struct WaitGuard {
     inner: Arc<WaitGroupInner>,
 }
 

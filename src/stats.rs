@@ -12,7 +12,7 @@ use std::sync::{
 #[derive(Debug)]
 pub struct WorkerPoolStats {
     /// Jobs natively executing right now.
-    pub active_job: usize,
+    pub active_jobs: usize,
     /// Jobs submitted but still waiting for an open permit to start.
     pub queued_jobs: usize,
     /// Jobs that successfully finished execution.
@@ -33,7 +33,7 @@ pub(crate) struct Stats {
 impl From<Arc<Stats>> for WorkerPoolStats {
     fn from(stat: Arc<Stats>) -> Self {
         Self {
-            active_job: stat.active_jobs.load(Ordering::Relaxed),
+            active_jobs: stat.active_jobs.load(Ordering::Relaxed),
             queued_jobs: stat.queued_jobs.load(Ordering::Relaxed),
             completed_jobs: stat.completed_jobs.load(Ordering::Relaxed),
             rejected_jobs: stat.rejected_jobs.load(Ordering::Relaxed),
@@ -84,7 +84,7 @@ mod test {
         stats.add(2, StatType::Rejected);
 
         let s1: WorkerPoolStats = stats.clone().into();
-        assert_eq!(s1.active_job, 10);
+        assert_eq!(s1.active_jobs, 10);
         assert_eq!(s1.queued_jobs, 5);
         assert_eq!(s1.completed_jobs, 20);
         assert_eq!(s1.rejected_jobs, 2);
@@ -96,7 +96,7 @@ mod test {
         stats.sub(1, StatType::Rejected); // sub on rejected should do nothing
 
         let s2: WorkerPoolStats = stats.into();
-        assert_eq!(s2.active_job, 7);
+        assert_eq!(s2.active_jobs, 7);
         assert_eq!(s2.queued_jobs, 1);
         assert_eq!(s2.completed_jobs, 15);
         assert_eq!(s2.rejected_jobs, 2); // Remains 2
@@ -122,7 +122,7 @@ mod test {
         }
 
         let s: WorkerPoolStats = stats.into();
-        assert_eq!(s.active_job, 10_000);
+        assert_eq!(s.active_jobs, 10_000);
         assert_eq!(s.completed_jobs, 10_000);
     }
 }

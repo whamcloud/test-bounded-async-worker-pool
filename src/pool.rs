@@ -1,5 +1,7 @@
-use once_cell::sync::OnceCell;
-use std::sync::Arc;
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicUsize, Ordering},
+};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::{
@@ -11,7 +13,8 @@ use crate::{
 /// Shared internal state for the worker pool.
 struct Inner {
     semaphore: Arc<Semaphore>,
-    is_shutdown: OnceCell<bool>,
+    capacity: AtomicUsize,
+    is_shutdown: OnceLock<()>,
     wait_group: WaitGroup,
     stats: Arc<Stats>,
 }
@@ -20,7 +23,8 @@ impl Inner {
     fn new(workers: usize) -> Self {
         Self {
             semaphore: Arc::new(Semaphore::new(workers)),
-            is_shutdown: OnceCell::new(),
+            capacity: AtomicUsize::new(workers),
+            is_shutdown: OnceLock::new(),
             wait_group: WaitGroup::new(),
             stats: Arc::new(Stats::default()),
         }
@@ -40,7 +44,7 @@ impl Inner {
     }
 
     fn shutdown(&self) {
-        let _ = self.is_shutdown.set(true);
+        let _ = self.is_shutdown.set(());
     }
 
     fn is_shutdown(&self) -> bool {
@@ -49,6 +53,35 @@ impl Inner {
 
     fn get_stats(&self) -> Arc<Stats> {
         self.stats.clone()
+    }
+
+    /// Returns the current configured capacity.
+    fn capacity(&self) -> usize {
+        self.capacity.load(Ordering::Relaxed)
+    }
+
+    /// Resizes the pool by adjusting semaphore permits.
+    /// Scale-up is instant; scale-down waits for running jobs to free slots naturally.
+    ///
+    /// # Panics
+    /// Panics if `new_size` is 0.  
+    async fn resize(&self, new_size: usize) {
+        assert!(new_size > 0, "WorkerPool requires at least 1 worker");
+        let current = self.capacity.load(Ordering::Relaxed);
+        if current == new_size {
+            return;
+        }
+
+        if new_size > current {
+            self.semaphore.add_permits(new_size - current);
+        } else {
+            let reduce_by = (current - new_size) as u32;
+            // assumption: cast to u32 is safe as no realistic pool size exceeds u32::MAX.
+            if let Ok(permit) = self.semaphore.clone().acquire_many_owned(reduce_by).await {
+                permit.forget();
+            }
+        }
+        self.capacity.store(new_size, Ordering::Relaxed);
     }
 
     /// Safely reserves a slot for a new job, handling capacity limits and tracking state.
@@ -82,14 +115,14 @@ pub struct WorkerPool {
 
 impl WorkerPool {
     /// Creates a new pool with the given capacity.
+    ///
+    /// # Panics
+    /// Panics if `workers` is 0.
     pub fn new(workers: usize) -> Self {
-        let mut permits = workers;
-        if workers == 0 {
-            permits = 10; // default
-        }
+        assert!(workers > 0, "WorkerPool requires at least 1 worker");
 
         Self {
-            inner: Arc::new(Inner::new(permits)),
+            inner: Arc::new(Inner::new(workers)),
         }
     }
 }
@@ -126,14 +159,35 @@ impl WorkerPool {
     pub fn get_stats(&self) -> WorkerPoolStats {
         self.inner.get_stats().into()
     }
+
+    /// Returns the current configured pool capacity.
+    pub fn capacity(&self) -> usize {
+        self.inner.capacity()
+    }
+
+    /// Dynamically resizes the pool's concurrency limit.
+    /// Scale-up is immediate; scale-down waits for in-flight(capacity-new_size) jobs to complete first.
+    ///
+    /// # Panics
+    /// Panics if `new_size` is 0.  
+    pub async fn resize(&self, new_size: usize) {
+        self.inner.resize(new_size).await
+    }
 }
 
 #[cfg(test)]
 mod test {
 
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+
+    #[test]
+    #[should_panic(expected = "WorkerPool requires at least 1 worker")]
+    fn test_new_zero_workers_panics() {
+        WorkerPool::new(0);
+    }
 
     #[tokio::test]
     async fn test_submit() {
@@ -174,7 +228,7 @@ mod test {
         let stats = pool.get_stats();
         assert_eq!(stats.completed_jobs, 2);
         assert_eq!(stats.rejected_jobs, 1);
-        assert_eq!(stats.active_job, 0);
+        assert_eq!(stats.active_jobs, 0);
         assert_eq!(stats.queued_jobs, 0);
     }
 
@@ -198,7 +252,7 @@ mod test {
 
         let stats = pool.get_stats();
         assert_eq!(stats.completed_jobs, 10_000);
-        assert_eq!(stats.active_job, 0);
+        assert_eq!(stats.active_jobs, 0);
         assert_eq!(stats.queued_jobs, 0);
         assert_eq!(stats.rejected_jobs, 0);
     }
@@ -244,7 +298,7 @@ mod test {
 
         let stats = pool.get_stats();
         assert_eq!(stats.completed_jobs, 10_000);
-        assert_eq!(stats.active_job, 0);
+        assert_eq!(stats.active_jobs, 0);
         assert_eq!(stats.queued_jobs, 0);
         assert_eq!(stats.rejected_jobs, 0);
     }
@@ -263,7 +317,7 @@ mod test {
         .unwrap();
 
         let stats = pool.get_stats();
-        assert_eq!(stats.active_job, 1);
+        assert_eq!(stats.active_jobs, 1);
         assert_eq!(stats.queued_jobs, 0);
 
         // 2. Submit Job 2 (Blocks on acquire_permit, goes into Queued state)
@@ -276,7 +330,7 @@ mod test {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 
         let stats = pool.get_stats();
-        assert_eq!(stats.active_job, 1);
+        assert_eq!(stats.active_jobs, 1);
         assert_eq!(stats.queued_jobs, 1);
         assert_eq!(stats.completed_jobs, 0);
 
@@ -295,7 +349,7 @@ mod test {
 
         let stats = pool.get_stats();
         // Active and Queued still running, Rejected increments instantly
-        assert_eq!(stats.active_job, 1);
+        assert_eq!(stats.active_jobs, 1);
         assert_eq!(stats.queued_jobs, 1);
         assert_eq!(stats.rejected_jobs, 1);
         assert_eq!(stats.completed_jobs, 0);
@@ -307,9 +361,59 @@ mod test {
 
         // Everything safely completed and tracked
         let stats = pool.get_stats();
-        assert_eq!(stats.active_job, 0);
+        assert_eq!(stats.active_jobs, 0);
         assert_eq!(stats.queued_jobs, 0);
         assert_eq!(stats.completed_jobs, 2);
         assert_eq!(stats.rejected_jobs, 1);
+    }
+
+    #[tokio::test]
+    async fn test_resize_scale_up() {
+        let pool = WorkerPool::new(2);
+        assert_eq!(pool.capacity(), 2);
+
+        // Scale up: pool can now handle 5 concurrent jobs
+        pool.resize(5).await;
+        assert_eq!(pool.capacity(), 5);
+
+        let counter = Arc::new(AtomicUsize::new(0));
+        for _ in 0..5 {
+            let cnt = counter.clone();
+            pool.submit(async move {
+                cnt.fetch_add(1, Ordering::SeqCst);
+            })
+            .await
+            .unwrap();
+        }
+
+        pool.shutdown().await;
+        assert_eq!(counter.load(Ordering::SeqCst), 5);
+    }
+
+    #[tokio::test]
+    async fn test_resize_scale_down() {
+        let pool = WorkerPool::new(5);
+        assert_eq!(pool.capacity(), 5);
+
+        // Scale down to 2 — should reflect the new capacity
+        pool.resize(2).await;
+        assert_eq!(pool.capacity(), 2);
+
+        let counter = Arc::new(AtomicUsize::new(0));
+
+        // Only 2 jobs can run concurrently now
+        for _ in 0..4 {
+            let cnt = counter.clone();
+            pool.submit(async move {
+                tokio::task::yield_now().await;
+                cnt.fetch_add(1, Ordering::SeqCst);
+            })
+            .await
+            .unwrap();
+        }
+
+        pool.shutdown().await;
+        assert_eq!(counter.load(Ordering::SeqCst), 4);
+        assert_eq!(pool.capacity(), 2);
     }
 }

@@ -14,15 +14,9 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::PoolAlreadyShutdown => {
-                let _ = write!(f, "pool already shutdown");
-            }
-            Self::InternalError(msg) => {
-                let _ = write!(f, "internal error. msg: {}", msg);
-            }
+            Self::PoolAlreadyShutdown => write!(f, "pool already shutdown"),
+            Self::InternalError(msg) => write!(f, "internal error. msg: {}", msg),
         }
-
-        Ok(())
     }
 }
 
