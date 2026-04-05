@@ -18,7 +18,7 @@ impl fmt::Display for Error {
                 let _ = write!(f, "pool already shutdown");
             }
             Self::InternalError(msg) => {
-                let _ = write!(f, "{}", format!("internal error. msg: {}", msg));
+                let _ = write!(f, "internal error. msg: {}", msg);
             }
         }
 
@@ -28,6 +28,6 @@ impl fmt::Display for Error {
 
 impl From<AcquireError> for Error {
     fn from(value: AcquireError) -> Self {
-        return Self::InternalError(value.to_string());
+        Self::InternalError(value.to_string())
     }
 }

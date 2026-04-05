@@ -66,7 +66,7 @@ We can't close semaphore in shutdown(as shutdown signal) as it will cancel alrea
 
 ---
 
-## Phase 3: Observability Metrics
+## Phase 3: Observability Metrics [Done]
 
 **Goal:** Provide lock-free, highly atomic runtime metrics for active, queued, completed, and rejected jobs.
 
