@@ -32,7 +32,7 @@ static dispatch vs dynamic dispatch
 To clearly outline the architectural trade-offs, rationale, and concurrency strategies, the design of this Worker Pool is broken down into four distinct evolutionary implementation phases.
 
 
-## Phase 1: Core Concurrency (Semaphore & Spawn)
+## Phase 1: Core Concurrency (Semaphore & Spawn) [Done]
 
 **Goal:** Create a worker pool capable of processing jobs asynchronously with strict bounds on concurrency and memory, without blocking.
 
@@ -49,7 +49,7 @@ When the job is submitted, it should acquire a permit first, and then physically
 
 ---
 
-## Phase 2: Graceful Shutdown
+## Phase 2: Graceful Shutdown [Done]
 
 **Goal:** Provide a `shutdown()` mechanism that completely stops accepting new incoming jobs while strictly ensuring 100% of jobs already in the system run to completion.
 

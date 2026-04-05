@@ -2,9 +2,12 @@ use std::fmt::{self, Debug};
 
 use tokio::sync::AcquireError;
 
+/// Represents errors that can occur during worker pool operations.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Error {
+    /// The pool has been shut down and cannot accept new jobs.
     PoolAlreadyShutdown,
+    /// An unexpected internal error.
     InternalError(String),
 }
 
