@@ -5,10 +5,11 @@ use std::sync::{
 
 /// A public snapshot of the pool's current operational state at a specific moment.
 ///
-/// NOTE: Statistical updates use `Ordering::Relaxed` for maximum performance. This
-/// means instantaneous snapshots might show slight temporal inconsistencies (e.g., a job
-/// removed from `active` but not yet appearing in `completed`). These resolve
-/// instantly and should be considered perfectly acceptable for async telemetry workloads.
+/// NOTE: Stat updates are applied sequentially to independent atomic counters.
+/// Because these updates are not wrapped in a single transaction, instantaneous snapshots
+/// might show slight temporal inconsistencies (e.g., a job removed from `active` but not
+/// yet appearing in `completed`). These resolve instantly and should be considered
+/// perfectly acceptable for async telemetry workloads.
 #[derive(Debug)]
 pub struct WorkerPoolStats {
     /// Jobs received by the pool.
@@ -49,6 +50,7 @@ impl From<Arc<Stats>> for WorkerPoolStats {
     }
 }
 
+/// The type of stat counter to update.
 pub(crate) enum StatType {
     Received,
     Active,
@@ -58,8 +60,24 @@ pub(crate) enum StatType {
     Failed,
 }
 
+/// The operation to perform on the stats.
+pub(crate) enum StatOp {
+    /// Adds a count to a specific stat type.
+    Add(usize, StatType),
+    /// Subtracts a count from a specific stat type.
+    Sub(usize, StatType),
+}
+
 impl Stats {
-    pub(crate) fn add(&self, count: usize, stat_type: StatType) {
+    /// Updates the stats based on the given operation.
+    pub(crate) fn update(&self, op: StatOp) {
+        match op {
+            StatOp::Add(count, stat_type) => self.add(count, stat_type),
+            StatOp::Sub(count, stat_type) => self.sub(count, stat_type),
+        }
+    }
+
+    fn add(&self, count: usize, stat_type: StatType) {
         match stat_type {
             StatType::Received => self.received_job.fetch_add(count, Ordering::Relaxed),
             StatType::Queued => self.queued_jobs.fetch_add(count, Ordering::Relaxed),
@@ -70,7 +88,7 @@ impl Stats {
         };
     }
 
-    pub(crate) fn sub(&self, count: usize, stat_type: StatType) {
+    fn sub(&self, count: usize, stat_type: StatType) {
         match stat_type {
             StatType::Active => self.active_jobs.fetch_sub(count, Ordering::Relaxed),
             StatType::Queued => self.queued_jobs.fetch_sub(count, Ordering::Relaxed),

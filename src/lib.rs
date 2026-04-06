@@ -11,7 +11,7 @@ pub use stats::WorkerPoolStats;
 use tokio::sync::OwnedSemaphorePermit;
 
 use crate::{
-    stats::{StatType, Stats},
+    stats::{StatOp, StatType, Stats},
     wait_group::WaitGuard,
 };
 
@@ -27,15 +27,13 @@ struct JobGuard {
 impl JobGuard {
     /// Initializes an empty guard tied to the pool's shared statistics.
     fn new(stats: Arc<Stats>) -> Self {
-        let mut job = Self {
+        stats.update(StatOp::Add(1, StatType::Received));
+        Self {
             stats,
             permit: None,
             wait_guard: None,
             state: JobState::Received,
-        };
-        // to update stats
-        job.set_state(JobState::Received);
-        job
+        }
     }
 
     // set wait guard and update state/stats
@@ -54,23 +52,15 @@ impl JobGuard {
     fn set_state(&mut self, state: JobState) {
         self.state = state;
         match &self.state {
-            JobState::Received => self.stats.add(1, StatType::Received),
-            JobState::Queued => self.stats.add(1, StatType::Queued),
+            JobState::Received => self.stats.update(StatOp::Add(1, StatType::Received)),
+            JobState::Queued => self.stats.update(StatOp::Add(1, StatType::Queued)),
             JobState::Active => {
-                self.stats.add(1, StatType::Active);
-                self.stats.sub(1, StatType::Queued);
+                self.stats.update(StatOp::Add(1, StatType::Active));
+                self.stats.update(StatOp::Sub(1, StatType::Queued));
             }
             JobState::Completed => {
-                self.stats.add(1, StatType::Completed);
-                self.stats.sub(1, StatType::Active);
-            }
-            JobState::Rejected => {
-                self.stats.add(1, StatType::Rejected);
-                self.stats.sub(1, StatType::Queued);
-            }
-            JobState::Failed => {
-                self.stats.add(1, StatType::Failed);
-                self.stats.sub(1, StatType::Active);
+                self.stats.update(StatOp::Add(1, StatType::Completed));
+                self.stats.update(StatOp::Sub(1, StatType::Active));
             }
         }
     }
@@ -84,9 +74,19 @@ impl JobGuard {
 impl Drop for JobGuard {
     fn drop(&mut self) {
         // Only handle abnormal terminations.
+        // Note: The two updates are not atomic and get_stats might be called
+        // in between, seeing inconsistent values. For telemetry, that's acceptable.
         match &self.state {
-            JobState::Queued => self.set_state(JobState::Rejected), // the job was rejected (e.g., pool shut down) before executing.
-            JobState::Active => self.set_state(JobState::Failed), // the job panicked/exited abnormally while executing.
+            JobState::Queued => {
+                // the job was rejected (e.g., pool shut down) before executing.
+                self.stats.update(StatOp::Sub(1, StatType::Queued));
+                self.stats.update(StatOp::Add(1, StatType::Rejected));
+            }
+            JobState::Active => {
+                // the job panicked/exited abnormally while executing.
+                self.stats.update(StatOp::Sub(1, StatType::Active));
+                self.stats.update(StatOp::Add(1, StatType::Failed));
+            }
             _ => {}
         }
     }
@@ -98,6 +98,4 @@ pub(crate) enum JobState {
     Queued,
     Active,
     Completed,
-    Rejected,
-    Failed,
 }
