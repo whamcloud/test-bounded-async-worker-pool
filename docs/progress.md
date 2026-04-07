@@ -76,8 +76,8 @@ This should be handled by taking advantage of Rust's RAII design model.
 *   Job submitted -> `Queued`
 *   Job Scheduled -> `Active`
 *   Job Completed -> `Completed`
-
-TODO: Rejected if already shutdown
+*   Job Rejected -> `Rejected` (if already shutdown)
+*   Job Failed -> `Failed` (if panic)
 ---
 
 ## Phase 4: Dynamic Resizing API
@@ -98,3 +98,5 @@ Dynamic capacity alteration is natively straightforward via adding semaphore per
 * **Runtime** This pool will be used inside an existing tokio runtime (otherwise we can expose an API to accept runtime or create one)
 
 * **Panic Handler** Consumer will have proper panic handler in place
+
+* **Rust Doc** Detailed Rust doc will be added later
