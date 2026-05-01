@@ -17,8 +17,20 @@ The shutdown process ensures all queued and in-flight jobs are completed before 
 2. Workers receive `None` from the channel once it is empty and close their loops.
 3. A `JoinSet` is used to await all worker tasks to ensure complete drainage.
 
+## Metrics & Observability
+The pool provides real-time visibility into its internal state via `AtomicUsize` counters.
+- **Active**: Number of jobs currently being executed by workers.
+- **Queued**: Number of jobs waiting in the channel.
+- **Completed**: Total count of jobs successfully finished since initialization.
+These metrics are exposed via the `metrics()` method, providing a `PoolMetrics` snapshot.
+
+## Dynamic Resizing
+The pool supports runtime adjustment of its concurrency limit via `set_concurrency(new_size)`.
+- **Scaling Up**: Additional worker tasks are spawned immediately and begin processing the existing queue.
+- **Scaling Down**: The pool sends `Terminate` signals into the job channel. The first available workers to receive these signals will exit their event loops gracefully.
+
 ## Trade-offs
-- **Mutex vs. Semaphore**: A `Mutex` around the receiver was chosen for its simplicity and clear "worker-consumer" behavior. While a semaphore-based spawning approach is more elastic, fixed worker tasks provide more predictable overhead.
+- **Mutex vs. Semaphore**: A `Mutex` around the receiver was chosen for its simplicity and clear "worker-consumer" behavior. While a semaphore-based spawning approach is more elastic, fixed worker tasks with termination signals provide more predictable overhead and allow for easier metrics tracking.
 - **Error Handling**: Currently, worker panics are not automatically recovered. In high-reliability prod environments, a supervisor pattern would be recommended.
 
 ## Usage
