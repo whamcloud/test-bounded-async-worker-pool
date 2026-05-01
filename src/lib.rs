@@ -20,6 +20,9 @@ pub struct WorkerPool {
 
 impl WorkerPool {
     /// Creates a new pool with fixed concurrency and queue capacity.
+    ///
+    /// - `concurrency`: Maximum number of jobs executing simultaneously.
+    /// - `queue_limit`: Buffer size for pending jobs before backpressure is applied.
     pub fn new(concurrency: usize, queue_limit: usize) -> Self {
         let (sender, receiver) = mpsc::channel::<Job>(queue_limit);
         let mut workers = JoinSet::new();
@@ -29,6 +32,7 @@ impl WorkerPool {
             let receiver = receiver.clone();
             workers.spawn(async move {
                 loop {
+                    // Shared receiver access for worker tasks
                     let job = {
                         let mut lock = receiver.lock().await;
                         lock.recv().await
@@ -36,7 +40,7 @@ impl WorkerPool {
 
                     match job {
                         Some(job) => job.await,
-                        None => break,
+                        None => break, // Channel closed and empty
                     }
                 }
             });
@@ -56,8 +60,69 @@ impl WorkerPool {
             .map_err(|_| PoolError::PoolClosed)
     }
 
-    /// Shuts down the pool (stub for now).
-    pub async fn shutdown(self) {
-        // Implementation for graceful drainage will follow
+    /// Shuts down the pool, waiting for all queued and in-flight jobs to finish.
+    pub async fn shutdown(mut self) {
+        // Dropping the sender signals workers to exit once the queue is drained
+        drop(self.sender);
+        while self.workers.join_next().await.is_some() {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::time::{Duration, sleep};
+
+    #[tokio::test]
+    async fn test_execution() {
+        let pool = WorkerPool::new(2, 5);
+        let counter = Arc::new(AtomicUsize::new(0));
+
+        for _ in 0..5 {
+            let c = counter.clone();
+            pool.submit(async move {
+                c.fetch_add(1, Ordering::SeqCst);
+            })
+            .await
+            .unwrap();
+        }
+
+        pool.shutdown().await;
+        assert_eq!(counter.load(Ordering::SeqCst), 5);
+    }
+
+    #[tokio::test]
+    async fn test_concurrency() {
+        let pool = WorkerPool::new(2, 5);
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_observed = Arc::new(AtomicUsize::new(0));
+
+        for _ in 0..10 {
+            let a = active.clone();
+            let m = max_observed.clone();
+            pool.submit(async move {
+                let current = a.fetch_add(1, Ordering::SeqCst) + 1;
+
+                let mut prev = m.load(Ordering::SeqCst);
+                while current > prev {
+                    if m.compare_exchange(prev, current, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_ok()
+                    {
+                        break;
+                    }
+                    prev = m.load(Ordering::SeqCst);
+                }
+
+                sleep(Duration::from_millis(50)).await;
+                a.fetch_sub(1, Ordering::SeqCst);
+            })
+            .await
+            .unwrap();
+        }
+
+        pool.shutdown().await;
+        assert!(max_observed.load(Ordering::SeqCst) <= 2);
     }
 }
